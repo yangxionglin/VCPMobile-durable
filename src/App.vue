@@ -21,6 +21,7 @@ import { useAppLifecycle } from "./core/composables/useAppLifecycle";
 import { retainNativeInsetsBridge } from "./core/composables/useKeyboardInsets";
 import { useWebViewResume } from "./core/composables/useWebViewResume";
 import { useDataReload } from "./core/composables/useDataReload";
+import { useAutoSyncReload } from "./core/composables/useAutoSyncReload";
 import { useShareStore } from "./core/stores/shareStore";
 import {
   useVcpCliStore,
@@ -53,6 +54,11 @@ const overlayStore = useOverlayStore();
 const sessionStore = useChatSessionStore();
 const voiceCallStore = useVoiceCallStore();
 const { performFullReload } = useDataReload();
+const queueAutoSyncReload = useAutoSyncReload(
+  () => isIOS && lifecycleStore.state === 'READY'
+    && (!lifecycleStore.lifecycleSnapshot || lifecycleStore.lifecycleSnapshot.phase === 'active'),
+  performFullReload,
+);
 const { processPayload } = useNotificationProcessor();
 const leftSidebarPersistent = window.matchMedia("(min-width: 1024px)");
 const rightSidebarPersistent = window.matchMedia("(min-width: 1280px)");
@@ -522,16 +528,14 @@ onMounted(async () => {
   unlistenLog = stopLogListener;
 
   if (isIOS) {
-    const stopAutoSync = await listen("vcp-auto-sync-applied", () => {
-      if (!appUnmounted && lifecycleStore.state === 'READY') {
-        void performFullReload().catch(error => console.warn('[AutoSync] Data reload failed:', error));
-      }
-    });
+    const stopAutoSync = await listen("vcp-auto-sync-applied", queueAutoSyncReload);
     if (appUnmounted) {
       stopAutoSync();
       return;
     }
     unlistenAutoSync = stopAutoSync;
+    // Catch a native session that committed before this WebView installed its listener.
+    queueAutoSyncReload();
   }
 
   // 2. 异步执行重度核心资源加载 (启动引导)

@@ -1,5 +1,5 @@
 //! Coalesced foreground sync. Model recovery always finishes before sync writes.
-use super::sync_service::{read_desktop_config_revision, start_manual_sync, SyncState};
+use super::sync_service::{read_desktop_config_revision, start_sync, SyncState};
 use crate::vcp_modules::db_manager::DbState;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -14,6 +14,19 @@ pub(crate) struct AutoSync {
     requested: AtomicU64,
     wake: Notify,
     finished: Mutex<BTreeMap<u64, bool>>,
+}
+
+impl AutoSync {
+    async fn wait_for_request(&self, observed: u64, delay: Duration) {
+        let deadline = tokio::time::sleep(delay);
+        tokio::pin!(deadline);
+        while self.requested.load(Ordering::SeqCst) == observed {
+            tokio::select! {
+                _ = self.wake.notified() => {},
+                _ = &mut deadline => break,
+            }
+        }
+    }
 }
 
 // Serialize the short admission windows, never the whole model generation.
@@ -55,6 +68,28 @@ pub(crate) async fn session_finished(app: &AppHandle, id: u64, success: bool) {
     }
 }
 
+const REVISION_INTERVAL: Duration = Duration::from_secs(4);
+const MAX_BACKOFF: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+struct SyncedThrough {
+    request: u64,
+    revision: Option<String>,
+}
+
+impl SyncedThrough {
+    fn needs_sync(&self, request: u64, revision: Option<&String>) -> bool {
+        self.request != request || revision.is_some_and(|r| self.revision.as_ref() != Some(r))
+    }
+
+    fn record(&mut self, request: u64, revision: Option<String>) {
+        self.request = request;
+        if revision.is_some() {
+            self.revision = revision;
+        }
+    }
+}
+
 pub(crate) fn install(app: &AppHandle) {
     if !cfg!(target_os = "ios") {
         return;
@@ -65,34 +100,35 @@ pub(crate) fn install(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AutoSync>();
-        let mut handled = 0;
-        let mut synced_config_revision = None;
-        let mut earliest = tokio::time::Instant::now() + Duration::from_secs(5);
+        let mut synced = SyncedThrough::default();
+        let mut poll_delay = REVISION_INTERVAL;
+        let mut retry_delay = REVISION_INTERVAL;
         request(&app);
         loop {
-            let epoch = state.requested.load(Ordering::SeqCst);
             if !crate::vcp_modules::lifecycle_manager::is_app_in_foreground(&app) {
                 state.wake.notified().await;
                 continue;
             }
-            if epoch == handled {
-                tokio::select! {
-                    _ = state.wake.notified() => {}
-                    _ = tokio::time::sleep(Duration::from_secs(15)) => {
-                        if crate::vcp_modules::lifecycle_manager::is_app_in_foreground(&app) {
-                            if let Some(revision) = read_desktop_config_revision(&app).await {
-                                if synced_config_revision.as_ref() != Some(&revision) {
-                                    request(&app);
-                                }
-                            }
-                        }
-                    }
-                }
+            // Snapshot both sides before opening a session. A send or reply committed
+            // while that session runs stays dirty even if its completion arrives later.
+            let epoch = state.requested.load(Ordering::SeqCst);
+            let revision = read_desktop_config_revision(&app).await;
+            if !synced.needs_sync(epoch, revision.as_ref()) {
+                let delay = if revision.is_some() {
+                    REVISION_INTERVAL
+                } else {
+                    poll_delay
+                };
+                poll_delay = if revision.is_some() {
+                    REVISION_INTERVAL
+                } else {
+                    (delay * 2).min(MAX_BACKOFF)
+                };
+                state.wait_for_request(epoch, delay).await;
                 continue;
             }
-            tokio::time::sleep_until(earliest).await;
-            // Debounce rapid sends and native foreground callbacks.
-            tokio::time::sleep(Duration::from_secs(3)).await;
+            // Give a local send time to acquire generation admission before syncing.
+            tokio::time::sleep(Duration::from_millis(350)).await;
             if !crate::vcp_modules::lifecycle_manager::is_app_in_foreground(&app) {
                 continue;
             }
@@ -113,29 +149,70 @@ pub(crate) fn install(app: &AppHandle) {
             if !crate::vcp_modules::lifecycle_manager::is_app_in_foreground(&app) {
                 continue;
             }
-            // Capture before syncing so a desktop write during the session
-            // is still detectable on the next lightweight check.
-            let config_revision = read_desktop_config_revision(&app).await;
-            let epoch = state.requested.load(Ordering::SeqCst);
-            earliest = tokio::time::Instant::now() + Duration::from_secs(60);
-            match start_manual_sync(app.clone(), app.state::<SyncState>()).await {
+            let success = match start_sync(app.clone(), app.state::<SyncState>(), true).await {
                 Ok(id) => loop {
                     if let Some(success) = state.finished.lock().await.remove(&id) {
-                        if success {
-                            handled = epoch;
-                            if config_revision.is_some() {
-                                if config_revision != synced_config_revision {
-                                    let _ = app.emit("vcp-auto-sync-applied", ());
-                                }
-                                synced_config_revision = config_revision;
-                            }
-                        }
-                        break;
+                        break success;
+                    }
+                    if app.state::<SyncState>().session_has_ended(id).await {
+                        // The owner may have panicked before publishing its receipt.
+                        // Read once more in case it finished while acquiring the lock.
+                        break state.finished.lock().await.remove(&id).unwrap_or(false);
                     }
                     tokio::select! { _ = state.wake.notified() => {}, _ = tokio::time::sleep(Duration::from_secs(2)) => {} }
                 },
-                Err(error) => log::debug!("[AutoSync] Deferred: {error}"),
+                Err(error) => {
+                    log::debug!("[AutoSync] Deferred: {error}");
+                    false
+                }
+            };
+            if success {
+                synced.record(epoch, revision);
+                poll_delay = REVISION_INTERVAL;
+                retry_delay = REVISION_INTERVAL;
+                // The database can change even when the desktop revision is unchanged
+                // or unavailable (e.g. a locally requested catch-up). Refresh the view.
+                let _ = app.emit("vcp-auto-sync-applied", ());
+            } else {
+                // New user work can wake a failed/offline attempt immediately.
+                state.wait_for_request(epoch, retry_delay).await;
+                retry_delay = (retry_delay * 2).min(MAX_BACKOFF);
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AutoSync, SyncedThrough, MAX_BACKOFF};
+    use std::sync::atomic::Ordering;
+
+    #[tokio::test]
+    async fn new_send_interrupts_offline_backoff_but_stale_wakes_do_not() {
+        let state = AutoSync::default();
+        let wait = state.wait_for_request(0, MAX_BACKOFF);
+        tokio::pin!(wait);
+        state.wake.notify_one();
+        assert!(futures_util::poll!(wait.as_mut()).is_pending());
+        state.requested.fetch_add(1, Ordering::SeqCst);
+        state.wake.notify_one();
+        assert!(futures_util::poll!(wait.as_mut()).is_ready());
+    }
+
+    #[test]
+    fn successful_session_only_acknowledges_its_starting_snapshot() {
+        let mut cursor = SyncedThrough::default();
+        let user = String::from("desktop:1");
+        let reply = String::from("desktop:2");
+        assert!(cursor.needs_sync(1, Some(&user)));
+        cursor.record(1, Some(user.clone()));
+        assert!(!cursor.needs_sync(1, Some(&user)));
+        assert!(cursor.needs_sync(2, Some(&user)));
+        assert!(cursor.needs_sync(1, Some(&reply)));
+        assert!(cursor.needs_sync(2, None));
+        cursor.record(2, None);
+        assert!(!cursor.needs_sync(2, None));
+        assert!(!cursor.needs_sync(2, Some(&user)));
+        assert!(cursor.needs_sync(2, Some(&reply)));
+    }
 }

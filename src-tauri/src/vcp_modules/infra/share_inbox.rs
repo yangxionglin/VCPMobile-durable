@@ -1405,6 +1405,7 @@ pub async fn commit_share_message(
     }
     let topic_updated_at = store_message(&mut tx, &mut share, &mut message, &render).await?;
     tx.commit().await.map_err(|e| e.to_string())?;
+    crate::vcp_modules::sync::auto_sync::request(&app);
     drop(guard);
     cleanup(root, Some(delivery_id)).await;
     Ok(ShareCommit {

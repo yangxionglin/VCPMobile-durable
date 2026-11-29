@@ -945,12 +945,16 @@ pub async fn append_single_message<R: tauri::Runtime>(
     let mut tx = db_state.write_transaction("message.append").await?;
     let activity =
         MessageRepository::upsert_message(&mut tx, &message, &key, &render_bytes, false).await?;
+    let changed = activity.is_some();
     let activity = match activity {
         Some(activity) => activity,
         None => HashAggregator::load_topic_activity(&mut tx, &key).await?,
     };
 
     tx.commit().await.map_err(|e| e.to_string())?;
+    if changed {
+        crate::vcp_modules::sync::auto_sync::request(&app_handle);
+    }
     Ok(MessageWriteResultDto {
         blocks,
         topic_updated_at: activity.updated_at,
@@ -977,6 +981,7 @@ pub async fn edit_resend_message<R: tauri::Runtime>(
         deletion.topic_updated_at = activity.updated_at;
     }
     tx.commit().await.map_err(|error| error.to_string())?;
+    crate::vcp_modules::sync::auto_sync::request(app_handle);
     Ok((
         MessageWriteResultDto {
             blocks,

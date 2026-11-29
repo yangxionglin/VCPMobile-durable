@@ -801,8 +801,18 @@ struct DesktopGroupSupport {
 
 struct SyncSessionHandle {
     session_id: u64,
+    automatic: bool,
     cancel_token: CancellationToken,
     join_handle: JoinHandle<Result<(), String>>,
+}
+
+impl SyncState {
+    pub(super) async fn session_has_ended(&self, id: u64) -> bool {
+        let session = self.session.lock().await;
+        session.as_ref().is_none_or(|session| {
+            session.session_id != id || session.join_handle.is_finished()
+        })
+    }
 }
 
 struct SyncSessionConfig {
@@ -3512,6 +3522,14 @@ pub async fn start_manual_sync(
     handle: AppHandle,
     state: State<'_, SyncState>,
 ) -> Result<u64, String> {
+    start_sync(handle, state, false).await
+}
+
+pub(super) async fn start_sync(
+    handle: AppHandle,
+    state: State<'_, SyncState>,
+    automatic: bool,
+) -> Result<u64, String> {
     let _admission = super::auto_sync::admit_sync(&handle).await;
     let _lifecycle_guard = state.lifecycle.lock().await;
 
@@ -3527,10 +3545,20 @@ pub async fn start_manual_sync(
         let mut session = state.session.lock().await;
         if let Some(active) = session.as_ref() {
             if !active.join_handle.is_finished() {
-                return Err(encode_sync_command_error(
-                    "SYNC_ALREADY_RUNNING",
-                    "A sync session is already running",
-                ));
+                if !automatic && active.automatic && !active.cancel_token.is_cancelled() {
+                    // The manual panel registers its listeners before invoking this
+                    // command. Join the live auto session unless its terminal event
+                    // has already been published; then drain it and start a new one.
+                    let status = state.connection_status.read().await;
+                    if !matches!(status.as_str(), "error" | "completed" | "completed_with_warnings") {
+                        return Ok(active.session_id);
+                    }
+                } else {
+                    return Err(encode_sync_command_error(
+                        "SYNC_ALREADY_RUNNING",
+                        "A sync session is already running",
+                    ));
+                }
             }
         }
         session.take()
@@ -3625,6 +3653,7 @@ pub async fn start_manual_sync(
 
     *state.session.lock().await = Some(SyncSessionHandle {
         session_id,
+        automatic,
         cancel_token,
         join_handle,
     });
@@ -3947,6 +3976,7 @@ mod tests {
         });
         *app.state::<SyncState>().session.lock().await = Some(SyncSessionHandle {
             session_id: 1,
+            automatic: false,
             cancel_token: cancel.clone(),
             join_handle,
         });
@@ -4546,6 +4576,7 @@ mod tests {
         });
         let mut session = SyncSessionHandle {
             session_id: 8,
+            automatic: false,
             cancel_token,
             join_handle,
         };
