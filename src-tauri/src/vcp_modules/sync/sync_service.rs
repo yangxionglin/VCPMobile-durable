@@ -1364,8 +1364,8 @@ fn build_sync_session_config(
     })
 }
 
-async fn request_desktop_sync_control(
-    handle: &AppHandle,
+pub(super) async fn request_desktop_sync_control<R: Runtime>(
+    handle: &AppHandle<R>,
     suffix: &'static str,
     body: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
@@ -1375,7 +1375,7 @@ async fn request_desktop_sync_control(
     desktop_control(&config, suffix, body).await
 }
 
-const DESKTOP_ROUTE_MISSING: &str = "电脑端同步服务尚未提供此功能";
+pub(super) const DESKTOP_ROUTE_MISSING: &str = "电脑端同步服务尚未提供此功能";
 
 async fn desktop_control(
     config: &SyncSessionConfig,

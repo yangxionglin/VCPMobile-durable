@@ -158,6 +158,7 @@ const isMessageInActiveStream = computed(() => {
 // UI 层面：消息是否在当前视口中显示流式状态
 const isStreaming = computed(() => {
   if (shell.value?.isUser) return false;
+  if (props.message.desktopPreview) return ['thinking', 'streaming'].includes(props.message.desktopPreview.state);
 
   const key = sessionStore.currentConversationKey;
   if (!key) return false;
@@ -822,6 +823,7 @@ watch(
 
 // === Context Menu ===
 const showMessageContextMenu = async () => {
+  if (props.message.desktopPreview) return;
   const messageKey = historyStore.captureMessageActionKey(props.message.id);
   if (!messageKey) return;
   const actions: OverlayActionItem[] = [];
@@ -1101,9 +1103,17 @@ onUnmounted(() => {
           :class="bubbleIndex > 0 ? 'mt-2' : ''"
         >
           <!-- 初始思考指示灯：仅在此活跃气泡没有任何已确认 blocks，且仍在流式并未吐出 tail 时显示 -->
-          <ThinkingIndicator v-if="isStreaming && !streamStatusLabel && (bubbleIndex === messageBubbles.length - 1) && (!message.blocks || message.blocks.length === 0) && !message.tailBlock" />
+          <ThinkingIndicator v-if="isStreaming && !streamStatusLabel && (!message.desktopPreview || !message.content) && (bubbleIndex === messageBubbles.length - 1) && (!message.blocks || message.blocks.length === 0) && !message.tailBlock" />
 
-          <div class="vcp-content-blocks space-y-2 min-w-0 w-full overflow-hidden">
+          <div v-if="message.desktopPreview" class="vcp-content-blocks min-w-0 w-full">
+            <p v-if="message.content" class="whitespace-pre-wrap break-words select-text" data-longpress-native data-message-content>{{ message.content }}</p>
+            <span v-if="message.desktopPreview.state === 'sending'" role="status" class="text-xs opacity-60">发送中…</span>
+            <span v-else-if="message.desktopPreview.state === 'queued'" role="status" class="text-xs opacity-60">已送达，等待回复…</span>
+            <span v-else-if="message.desktopPreview.state === 'failed'" role="status" class="text-xs opacity-60">回复中断</span>
+            <button v-else-if="message.desktopPreview.state === 'unconfirmed'" type="button" data-longpress-native
+              class="text-xs text-primary" @click="historyStore.retryDesktopTurn(message.desktopPreview.requestId)">未确认送达 · 重试</button>
+          </div>
+          <div v-else class="vcp-content-blocks space-y-2 min-w-0 w-full overflow-hidden">
             <template v-if="bubble.blocks && bubble.blocks.length > 0">
                 <!-- memo 与循环位于同一节点，按列表项缓存；保留所有实际展示输入。 -->
                 <!-- eslint-disable vue/valid-v-memo -- The rule tracks the outer bubble loop; Vue compiles memo on this inner v-for into renderList's per-item cache. -->
@@ -1275,7 +1285,7 @@ onUnmounted(() => {
             <div v-if="streamStatusLabel" role="status" class="pt-2 text-xs opacity-60">
               {{ streamStatusLabel }}
             </div>
-            <StreamingTag v-else-if="isStreaming" />
+            <StreamingTag v-else-if="isStreaming && (!message.desktopPreview || message.content)" />
           </template>
 
           <template #footer>

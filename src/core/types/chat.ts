@@ -216,6 +216,10 @@ export interface ChatMessage {
   content_hash?: string;
 
   // 以下为纯前端运行时 UI 状态 (Ephemeral)，绝不进行持久化
+  desktopPreview?: {
+    requestId: string;
+    state: 'sending' | 'unconfirmed' | 'received' | 'queued' | 'thinking' | 'streaming' | 'completed' | 'failed';
+  };
   tailContent?: string;      // Aurora: 尾随区 Markdown (高频变动)
   tailBlock?: StreamBlock;
   tailOp?: TailTextOp;

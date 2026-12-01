@@ -37,7 +37,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  (e: 'send', content: string, onCommitted: () => void): void;
+  (e: 'send', content: string, onCommitted: () => void | (() => boolean)): void;
   (e: 'attach'): void;
   (e: 'toggle-menu', visible: boolean): void;
   (e: 'focus-input'): void;
@@ -272,6 +272,7 @@ const handleSend = async () => {
     } else {
       const revision = inputRevision;
       const conversation = sessionStore.currentConversationKey;
+      const sent = input.value;
       const attachmentIds = new Set(attachmentStore.stagedAttachments.map(item => item.id));
       emit('send', input.value, () => {
         if (ordinaryDraft) {
@@ -279,6 +280,12 @@ const handleSend = async () => {
           ordinaryDraft.attachments = ordinaryDraft.attachments.filter(item => !attachmentIds.has(item.id));
         } else if (inputRevision === revision && sessionStore.isConversationCurrent(conversation)) {
           setProgrammaticInput('');
+          const clearedRevision = inputRevision;
+          return () => {
+            if (input.value || inputRevision !== clearedRevision || !sessionStore.isConversationCurrent(conversation)) return false;
+            setProgrammaticInput(sent);
+            return true;
+          };
         }
       });
     }
@@ -665,7 +672,7 @@ onUnmounted(() => {
             :class="highlightActive ? 'text-transparent [caret-color:var(--primary-text)]' : 'text-[var(--primary-text)]'"
             aria-label="消息内容"
             :placeholder="inputPlaceholder"
-            :disabled="disabled || historyStore.isSubmitting"
+            :disabled="disabled || (historyStore.isSubmitting && !historyStore.awaitingDesktopReceipt)"
           ></textarea>
           
           <div v-if="!isExpanded" class="absolute top-0 left-0 right-0 h-4 pointer-events-none bg-[var(--secondary-bg)] opacity-90"

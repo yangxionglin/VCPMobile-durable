@@ -1,4 +1,5 @@
 pub(crate) mod auto_sync;
+pub(crate) mod desktop_live;
 pub mod sync_dto;
 pub mod sync_error;
 pub mod sync_executor;

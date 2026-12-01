@@ -123,6 +123,7 @@ macro_rules! app_command_handler {
             bind_current_share, commit_share_message, discard_current_share,
             prepare_current_share, read_current_share, receive_android_share, update_share_draft,
         };
+        use crate::vcp_modules::sync::desktop_live::read_desktop_turn_live;
         use crate::vcp_modules::sync_service::{
             clear_old_sync_logs, create_continuation_topic, list_sync_log_files,
             prepare_sync_log_share_file, preview_continuation_topic,
@@ -410,6 +411,7 @@ macro_rules! app_command_handler {
                 list_sync_log_files,
                 prepare_sync_log_share_file,
                 preview_continuation_topic,
+                read_desktop_turn_live,
                 read_sync_log_file,
                 release_sync_log_share_file,
                 route_desktop_continuation_message,

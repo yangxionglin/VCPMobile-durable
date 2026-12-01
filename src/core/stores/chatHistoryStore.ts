@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { ref, watch } from "vue";
 import { useChatWindow } from "./chatWindow";
+import { useDesktopTurnPreview, type DesktopTurnSnapshot } from './desktopTurnPreview';
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { useChatSessionStore } from "./chatSessionStore";
 import { useChatStreamStore } from "./chatStreamStore";
@@ -64,6 +65,7 @@ export const useChatHistoryStore = defineStore("chatHistory", () => {
   // “编辑重发”意图必须绑定完整会话身份，避免异步读取后误落到其他话题。
   const editingMessage = ref<EditingMessageIntent | null>(null);
   const isSubmitting = ref(false);
+  const awaitingDesktopReceipt = ref(false);
 
 
   const sessionStore = useChatSessionStore();
@@ -76,6 +78,12 @@ export const useChatHistoryStore = defineStore("chatHistory", () => {
   const notificationStore = useNotificationStore();
   const shareStore = useShareStore();
   const chatPreferences = useChatPreferencesStore();
+  const desktop = useDesktopTurnPreview(() => sessionStore.currentConversationKey, () => currentChatHistory.value,
+    () => window.ready.value && !window.anchored.value && !window.pinned.value && !hasEvictedNewer.value,
+    () => settingsStore.settings?.identity.userName ?? SETTINGS_DEFAULTS.identity.userName, streamStore.computeShell,
+    (key, requestId, after) => invoke<DesktopTurnSnapshot>('read_desktop_turn_live', {
+      ownerType: key.ownerType, ownerId: key.ownerId, topicId: key.topicId, requestId, after,
+    }), isIOS);
 
   const errorMessage = (error: unknown) =>
     error instanceof Error ? error.message : String(error);
@@ -389,7 +397,7 @@ export const useChatHistoryStore = defineStore("chatHistory", () => {
   /**
    * 发送消息
    */
-  const sendMessage = async (content: string, onCommitted?: () => void) => {
+  const sendMessage = async (content: string, onCommitted?: () => void | (() => boolean)) => {
     if (isSubmitting.value) return;
     const key = captureLoadedConversation();
     if (!key || (!content.trim() && attachmentStore.stagedAttachments.length === 0)) return;
@@ -398,10 +406,19 @@ export const useChatHistoryStore = defineStore("chatHistory", () => {
     const stagedAtSend = [...attachmentStore.stagedAttachments];
     const currentStaged = stagedAtSend.map((attachment, attachmentOrder) => ({ ...attachment, attachmentOrder }));
     let awaitingCommit = true;
+    let composerCleared = false;
+    let restoreUnchangedDraft = () => false;
+    const clearComposer = () => {
+      if (!composerCleared) {
+        const restore = onCommitted?.();
+        if (restore) restoreUnchangedDraft = restore;
+      }
+      composerCleared = true;
+    };
     const committed = () => {
       awaitingCommit = false;
       isSubmitting.value = false;
-      onCommitted?.();
+      clearComposer();
     };
     isSubmitting.value = true;
     try {
@@ -418,6 +435,7 @@ export const useChatHistoryStore = defineStore("chatHistory", () => {
 
       const plainText = !intentAtSend && !shareAtSend && currentStaged.length === 0 && content.length <= 8000;
       const groupTopic = key.ownerType === 'group' && key.topicId.startsWith('group_topic_');
+      let previewId: string | undefined;
       if (groupTopic || (isIOS && key.ownerType === 'agent' && plainText)) {
         try {
           const requestId = plainText
@@ -425,24 +443,39 @@ export const useChatHistoryStore = defineStore("chatHistory", () => {
             : crypto.randomUUID();
           if (!canCommitConversation(key) || editingMessage.value !== intentAtSend
             || shareStore.activeDraft?.deliveryId !== shareAtSend?.deliveryId) return;
+          if (plainText && isIOS) {
+            previewId = requestId;
+            desktop.begin(key, requestId, content);
+            clearComposer();
+            awaitingDesktopReceipt.value = true;
+          }
           const routed = await invoke<boolean>("route_desktop_continuation_message", {
             ownerType: key.ownerType, ownerId: key.ownerId, topicId: key.topicId, text: content, requestId, plainText,
           });
-          if (plainText) forgetDesktopSendRequest(key.ownerType, key.ownerId, key.topicId, requestId);
           if (routed) {
+            if (previewId) desktop.accept(previewId);
+            else if (plainText) forgetDesktopSendRequest(key.ownerType, key.ownerId, key.topicId, requestId);
             committed();
-            notificationStore.addNotification({
+            if (!previewId) notificationStore.addNotification({
               type: 'success', title: '电脑已接收消息', message: '聊天记录会自动同步。', toastOnly: true,
             });
             return;
           }
+          if (plainText) forgetDesktopSendRequest(key.ownerType, key.ownerId, key.topicId, requestId);
           if (!canCommitConversation(key) || editingMessage.value !== intentAtSend
-            || shareStore.activeDraft?.deliveryId !== shareAtSend?.deliveryId) return;
+            || shareStore.activeDraft?.deliveryId !== shareAtSend?.deliveryId) {
+            if (previewId) desktop.uncertain(previewId);
+            return;
+          }
+          if (previewId) desktop.discard(previewId);
         } catch (error) {
+          if (previewId) desktop.uncertain(previewId);
           notificationStore.addNotification({
             type: 'error', title: '消息发送未完成', message: errorMessage(error), toastOnly: true,
           });
           return;
+        } finally {
+          if (previewId) awaitingDesktopReceipt.value = false;
         }
       }
 
@@ -523,7 +556,9 @@ export const useChatHistoryStore = defineStore("chatHistory", () => {
       const now = Date.now();
       const userName = settingsStore.settings?.identity.userName ?? SETTINGS_DEFAULTS.identity.userName;
       const userMsg: ChatMessage = {
-        id: shareIdentity ? `msg_share_${shareIdentity.deliveryId}` : `msg_${now}_user_${Math.random().toString(36).substring(2, 9)}`,
+        id: shareIdentity ? `msg_share_${shareIdentity.deliveryId}`
+          : previewId ? `msg_mobile_${previewId}`
+          : `msg_${now}_user_${Math.random().toString(36).substring(2, 9)}`,
         role: "user",
         name: userName,
         content,
@@ -539,6 +574,7 @@ export const useChatHistoryStore = defineStore("chatHistory", () => {
       topicStore.incrementTopicMsgCount(key.ownerId, key.ownerType, key.topicId);
       const topicUpdatedAt = await triggerGeneration(userMsg, key, shareIdentity, {
         onCommitted: () => {
+          if (previewId) desktop.discard(previewId);
           if (!shareIdentity) {
             attachmentStore.stagedAttachments = attachmentStore.stagedAttachments.filter(item =>
               !stagedAtSend.some(sent => sent.id ? sent.id === item.id : sent === item),
@@ -554,12 +590,43 @@ export const useChatHistoryStore = defineStore("chatHistory", () => {
           );
         }
         topicStore.decrementTopicMsgCount(key.ownerId, key.ownerType, key.topicId);
+        if (previewId && !restoreUnchangedDraft()) {
+          desktop.begin(key, previewId, content);
+          desktop.uncertain(previewId);
+        }
       }
     } finally {
       // A previous model call can finish after the next submission has started.
       if (awaitingCommit) isSubmitting.value = false;
     }
   };
+
+  async function retryDesktopTurn(id: string) {
+    const t = desktop.failed(id);
+    const key = captureLoadedConversation();
+    if (!t?.text || !key || t.ownerId !== key.ownerId || t.ownerType !== key.ownerType || t.topicId !== key.topicId) return;
+    // Retry only the original text and request. The composer may now contain an unrelated draft or attachment.
+    desktop.begin(key, id, t.text);
+    try {
+      const routed = await invoke<boolean>('route_desktop_continuation_message', {
+        ownerType: key.ownerType, ownerId: key.ownerId, topicId: key.topicId, text: t.text, requestId: id, plainText: true,
+      });
+      if (routed) {
+        desktop.accept(id);
+      } else {
+        desktop.uncertain(id);
+        notificationStore.addNotification({
+          type: 'error', title: '未能确认送达', toastOnly: true,
+          message: '此话题目前由手机处理。请先查看同步记录，若尚未送达，可长按选取原文重新发送。',
+        });
+      }
+    } catch (e) {
+      desktop.uncertain(id);
+      notificationStore.addNotification({
+        type: 'error', title: '未能确认送达', message: errorMessage(e), toastOnly: true,
+      });
+    }
+  }
 
   /** Project an already committed Rust message without touching the composer. */
   const mergePersistedVoiceMessage = (key: ConversationKey, message: ChatMessage, topicUpdatedAt: number) => {
@@ -857,12 +924,16 @@ export const useChatHistoryStore = defineStore("chatHistory", () => {
 
   return {
     ...window,
+    displayHistory: desktop.displayHistory,
+    observeDesktopTurns: desktop.observe,
+    retryDesktopTurn,
     loading: window.isLoadingHistory,
     resetHistoryForConversation,
     openLoadedReference,
     editingMessage,
     sendMessage,
     isSubmitting,
+    awaitingDesktopReceipt,
     controlGroupSession,
     mergePersistedVoiceMessage,
     deleteMessage,

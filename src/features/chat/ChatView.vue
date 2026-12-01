@@ -56,8 +56,11 @@ let footerObserver: ResizeObserver | null = null;
 // const bottomSentinelRef = ref<HTMLElement | null>(null);
 
 // 流式状态
-const isStreamingActive = computed(() => streamStore.activeStreamingIds.size > 0);
+const isStreamingActive = computed(() => streamStore.activeStreamingIds.size > 0
+  || historyStore.displayHistory.some(m => m.desktopPreview?.state === 'thinking' || m.desktopPreview?.state === 'streaming'));
 const isConversationReady = computed(() => historyStore.ready);
+historyStore.observeDesktopTurns(() => lifecycleStore.state === 'READY'
+  && (!lifecycleStore.lifecycleSnapshot || lifecycleStore.lifecycleSnapshot.phase === 'active'));
 
 // 滚动管理 composable（封装 IO 双哨兵 + RAF 轮询 + 消息新增自动滚动）
 const {
@@ -72,7 +75,7 @@ const {
   dispose: disposeChatScroll,
 } = useChatScroll({
   messageListRef,
-  messageCount: computed(() => historyStore.currentChatHistory.length),
+  messageCount: computed(() => historyStore.displayHistory.length),
   hasMoreHistory: computed(() => historyStore.hasMoreHistory),
   isLoadingHistory: computed(() => historyStore.isLoadingHistory),
   anchored: computed(() => historyStore.anchored || historyStore.pinned),
@@ -336,7 +339,7 @@ onUnmounted(() => {
     <!-- 2. 消息展示区 (确保 flex-1 撑开) -->
     <div ref="messageListRef" class="flex-1 min-h-0 overflow-y-auto relative no-rubber-band">
       <!-- 零数据引导状态 -->
-      <div v-if="historyStore.currentChatHistory.length === 0"
+      <div v-if="historyStore.displayHistory.length === 0"
         class="absolute inset-0 flex flex-col items-center justify-center text-center px-10">
         <div
           class="w-24 h-24 rounded-[2.5rem] bg-gradient-to-br from-primary/20 to-blue-500/20 flex-center mb-8 border border-white/10 shadow-2xl rotate-3">
@@ -363,7 +366,7 @@ onUnmounted(() => {
 
       <div class="messages-inner-container py-4 space-y-2 flex flex-col min-h-full">
         <MessageRenderer
-          v-for="msg in historyStore.currentChatHistory"
+          v-for="msg in historyStore.displayHistory"
           :key="msg.id"
           :message="msg"
           :agent-id="sessionStore.currentSelectedItem?.id"
