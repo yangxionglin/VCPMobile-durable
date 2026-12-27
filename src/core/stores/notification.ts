@@ -29,6 +29,17 @@ export const useNotificationStore = defineStore('notification', () => {
   const activeToasts = ref<VcpNotification[]>([]);
   const unreadCount = ref(0);
   const isDrawerOpen = ref(false);
+  const desktopReachable = ref<boolean | null>(null);
+  const desktopSync = ref<'checking' | 'syncing' | 'completed' | 'warning' | 'error'>('checking');
+  let latestSession = -1;
+  function updateDesktopSync({ sessionId, status }: { sessionId: number; status: string }) {
+    if (!Number.isSafeInteger(sessionId) || sessionId < latestSession) return;
+    latestSession = sessionId;
+    if (status === 'completed') desktopSync.value = 'completed';
+    else if (status === 'completed_with_warnings') desktopSync.value = 'warning';
+    else if (status === 'error') desktopSync.value = 'error';
+    else if (status === 'connecting' || status === 'open') desktopSync.value = 'syncing';
+  }
 
   const vcpStatus = ref<VcpStatus>({
     status: 'connecting',
@@ -226,6 +237,9 @@ export const useNotificationStore = defineStore('notification', () => {
     isDrawerOpen,
     vcpStatus,
     vcpCoreStatus,
+    desktopReachable,
+    desktopSync,
+    updateDesktopSync,
     updateStatus,
     updateCoreStatus,
     addNotification,

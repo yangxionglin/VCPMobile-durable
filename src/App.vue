@@ -53,11 +53,11 @@ const layoutStore = useLayoutStore();
 const overlayStore = useOverlayStore();
 const sessionStore = useChatSessionStore();
 const voiceCallStore = useVoiceCallStore();
-const { performFullReload } = useDataReload();
+const { performAutoSyncReload } = useDataReload();
 const queueAutoSyncReload = useAutoSyncReload(
   () => isIOS && lifecycleStore.state === 'READY'
     && (!lifecycleStore.lifecycleSnapshot || lifecycleStore.lifecycleSnapshot.phase === 'active'),
-  performFullReload,
+  performAutoSyncReload,
 );
 const { processPayload } = useNotificationProcessor();
 const leftSidebarPersistent = window.matchMedia("(min-width: 1024px)");
@@ -528,7 +528,16 @@ onMounted(async () => {
   unlistenLog = stopLogListener;
 
   if (isIOS) {
-    const stopAutoSync = await listen("vcp-auto-sync-applied", queueAutoSyncReload);
+    const listeners = await Promise.all([
+      listen("vcp-auto-sync-applied", queueAutoSyncReload),
+      listen<boolean>("vcp-desktop-reachable", ({ payload }) => {
+        notificationStore.desktopReachable = payload;
+      }),
+      listen<{ sessionId: number; status: string }>("vcp-sync-status", ({ payload }) => {
+        notificationStore.updateDesktopSync(payload);
+      }),
+    ]);
+    const stopAutoSync = () => listeners.forEach(stop => stop());
     if (appUnmounted) {
       stopAutoSync();
       return;

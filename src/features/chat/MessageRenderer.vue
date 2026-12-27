@@ -1108,6 +1108,8 @@ onUnmounted(() => {
           <div v-if="message.desktopPreview" class="vcp-content-blocks min-w-0 w-full">
             <p v-if="message.content" class="whitespace-pre-wrap break-words select-text" data-longpress-native data-message-content>{{ message.content }}</p>
             <span v-if="message.desktopPreview.state === 'sending'" role="status" class="text-xs opacity-60">发送中…</span>
+            <span v-else-if="message.desktopPreview.state === 'received' && message.role === 'user'" role="status" class="text-xs opacity-60">电脑已接收</span>
+            <span v-else-if="message.desktopPreview.state === 'reconnecting'" role="status" class="text-xs opacity-60">已送达，正在恢复实时显示…</span>
             <span v-else-if="message.desktopPreview.state === 'queued'" role="status" class="text-xs opacity-60">已送达，等待回复…</span>
             <span v-else-if="message.desktopPreview.state === 'failed'" role="status" class="text-xs opacity-60">回复中断</span>
             <button v-else-if="message.desktopPreview.state === 'unconfirmed'" type="button" data-longpress-native

@@ -113,6 +113,9 @@ pub(crate) fn install(app: &AppHandle) {
             // while that session runs stays dirty even if its completion arrives later.
             let epoch = state.requested.load(Ordering::SeqCst);
             let revision = read_desktop_config_revision(&app).await;
+            // The revision check is the existing authenticated heartbeat.
+            // Publish only its availability, never the endpoint or credentials.
+            let _ = app.emit("vcp-desktop-reachable", revision.is_some());
             if !synced.needs_sync(epoch, revision.as_ref()) {
                 let delay = if revision.is_some() {
                     REVISION_INTERVAL

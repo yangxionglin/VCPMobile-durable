@@ -556,4 +556,7 @@ pub struct GroupListItem {
     /// invite_only 群在重启后永远识别不到（血训：曾被快照 DTO 丢弃）。
     #[serde(default)]
     pub mode: GroupChatMode,
+    /// Last synchronized desktop mode. Never use it to select a local speaker.
+    #[serde(default)]
+    pub desktop_mode: Option<String>,
 }

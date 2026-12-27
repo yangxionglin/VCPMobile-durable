@@ -87,6 +87,11 @@ export const useChatHistoryStore = defineStore("chatHistory", () => {
 
   const errorMessage = (error: unknown) =>
     error instanceof Error ? error.message : String(error);
+  const meeting = (key: ConversationKey) => isIOS && key.ownerType === 'group' &&
+    assistantStore.groups.some(group => group.id === key.ownerId && group.desktopMode === 'meeting');
+  const meetingNotice = (message: string) => notificationStore.addNotification({
+    type: 'info', title: '电脑会议模式', message, toastOnly: true, duration: 6000,
+  });
   const captureLoadedConversation = (): ConversationKey | null => {
     const key = sessionStore.currentConversationKey;
     return key && canCommitConversation(key) ? { ...key } : null;
@@ -206,6 +211,7 @@ export const useChatHistoryStore = defineStore("chatHistory", () => {
   const inviteGroupMembers = async (agentIds: string[], frozenKey?: ConversationKey) => {
     const key = frozenKey || captureLoadedConversation();
     if (!key || key.ownerType !== "group" || agentIds.length === 0) return;
+    if (meeting(key)) return meetingNotice('请在会议话题中发文字，或 @ 要发言的成员。');
     const releaseOperation = streamStore.beginConversationOperation(key.ownerId, key.ownerType, key.topicId);
     try {
       const settings = settingsStore.settings;
@@ -241,6 +247,7 @@ export const useChatHistoryStore = defineStore("chatHistory", () => {
   const controlGroupSession = async (action: "start" | "continue") => {
     const key = captureLoadedConversation();
     if (!key || key.ownerType !== "group") return;
+    if (meeting(key)) return meetingNotice('请在会议话题中发送文字，由电脑安排成员发言。');
     const releaseOperation = streamStore.beginConversationOperation(key.ownerId, "group", key.topicId);
     try {
       await invoke<GroupChatResultDto>("control_group_session", {
@@ -435,6 +442,10 @@ export const useChatHistoryStore = defineStore("chatHistory", () => {
 
       const plainText = !intentAtSend && !shareAtSend && currentStaged.length === 0 && content.length <= 8000;
       const groupTopic = key.ownerType === 'group' && key.topicId.startsWith('group_topic_');
+      if (meeting(key)) {
+        if (!groupTopic) return meetingNotice('请切换到群聊话题，或新建话题并同步后发送。');
+        if (!plainText) return meetingNotice('会议支持 1 至 8000 字的文字消息，长文、附件和编辑重发请在电脑处理。');
+      }
       let previewId: string | undefined;
       if (groupTopic || (isIOS && key.ownerType === 'agent' && plainText)) {
         try {
@@ -461,6 +472,7 @@ export const useChatHistoryStore = defineStore("chatHistory", () => {
             });
             return;
           }
+          if (meeting(key)) throw new Error('电脑尚未接收会议消息，请先同步群聊话题。');
           if (plainText) forgetDesktopSendRequest(key.ownerType, key.ownerId, key.topicId, requestId);
           if (!canCommitConversation(key) || editingMessage.value !== intentAtSend
             || shareStore.activeDraft?.deliveryId !== shareAtSend?.deliveryId) {
@@ -785,6 +797,7 @@ export const useChatHistoryStore = defineStore("chatHistory", () => {
     const key = messageKey.conversation;
     const targetMessageId = messageKey.messageId;
     if (!isMessageActionCurrent(messageKey)) return;
+    if (meeting(key)) return meetingNotice('请在会议中追加修改要求，保留已经发布的发言。');
     if (!allowChatMutation(key)) return;
     const targetIndex = currentChatHistory.value.findIndex(m => m.id === targetMessageId);
     if (targetIndex === -1) return;
@@ -876,6 +889,7 @@ export const useChatHistoryStore = defineStore("chatHistory", () => {
 
   const beginEditResend = async (messageKey: MessageActionKey) => {
     if (!allowChatMutation(messageKey.conversation)) return;
+    if (meeting(messageKey.conversation)) return meetingNotice('请在会议中追加更正，或在电脑处理编辑重发。');
     const initialContent = await fetchRawContent(messageKey);
     if (!isMessageActionCurrent(messageKey)) return;
     if (!allowChatMutation(messageKey.conversation)) return;

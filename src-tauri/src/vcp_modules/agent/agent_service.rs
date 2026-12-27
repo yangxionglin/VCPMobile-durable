@@ -692,9 +692,9 @@ async fn build_assistants_snapshot(pool: &sqlx::SqlitePool) -> Result<Assistants
     }
 
     // 2. 获取 groups，同样只生成列表快照而不预热实体缓存。
-    // 列表只暴露本机有效模式，实体与同步仍保留 groups.mode 的共享值。
+    // 同时投影桌面模式与本机模式，避免手机用自己的调度规则解释电脑执行的消息。
     let group_rows = sqlx::query(
-        "SELECT g.group_id, g.name, av.dominant_color, local.settings_json
+        "SELECT g.group_id, g.name, g.mode, av.dominant_color, local.settings_json
          FROM groups g
          LEFT JOIN avatars av ON av.owner_id = g.group_id AND av.owner_type = 'group' AND av.deleted_at IS NULL
          LEFT JOIN group_local_settings local ON local.group_id = g.group_id
@@ -752,6 +752,7 @@ async fn build_assistants_snapshot(pool: &sqlx::SqlitePool) -> Result<Assistants
         let members = group_members.remove(&group_id).unwrap_or_default();
         groups_list.push(GroupListItem {
             id: group_id,
+            desktop_mode: row.try_get("mode").map_err(|error| error.to_string())?,
             name,
             avatar_calculated_color,
             members,
@@ -1009,11 +1010,13 @@ mod cache_generation_tests {
 
         let g1 = snapshot.groups.iter().find(|g| g.id == "g1").expect("g1");
         assert_eq!(g1.mode, GroupChatMode::Sequential);
+        assert_eq!(g1.desktop_mode.as_deref(), Some("invite_only"));
         assert_eq!(g1.members, vec!["a1".to_string()]);
 
         // 没有本机设置的群使用手机默认，不读取共享 mode。
         let g2 = snapshot.groups.iter().find(|g| g.id == "g2").expect("g2");
         assert_eq!(g2.mode, GroupChatMode::Sequential);
+        assert_eq!(g2.desktop_mode, None);
 
         sqlx::query("INSERT INTO group_local_settings VALUES ('g1', ?, 1)")
             .bind(r#"{"chatMode":"jev"}"#)
@@ -1038,13 +1041,17 @@ mod cache_generation_tests {
                 .await
                 .expect("shared mode");
         assert_eq!(shared_mode, "invite_only");
-        sqlx::query("UPDATE groups SET mode = 'naturerandom' WHERE group_id = 'g1'")
+        sqlx::query("UPDATE groups SET mode = 'meeting' WHERE group_id = 'g1'")
             .execute(&pool)
             .await
             .expect("change shared mode");
         let snapshot = build_assistants_snapshot(&pool)
             .await
             .expect("snapshot after remote edit");
+        assert_eq!(
+            snapshot.groups.iter().find(|g| g.id == "g1").unwrap().desktop_mode.as_deref(),
+            Some("meeting")
+        );
         assert_eq!(
             snapshot
                 .groups

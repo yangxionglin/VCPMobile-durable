@@ -1,6 +1,7 @@
 import { computed, ref, watch, type Ref } from 'vue';
 import { useAssistantStore } from '../../../core/stores/assistant';
 import { useChatSessionStore } from '../../../core/stores/chatSessionStore';
+import { useDesktopGroup } from '../../../core/composables/useDesktopGroup';
 
 export interface MentionMember {
   id: string;
@@ -67,7 +68,8 @@ export function useMentionSelector(input: Ref<string>) {
     return assistantStore.groups.find((g) => g.id === item.id) ?? null;
   });
 
-  const groupMode = computed(() => currentGroup.value?.mode ?? null);
+  const { mode: desktopMode } = useDesktopGroup();
+  const groupMode = computed(() => desktopMode.value ?? currentGroup.value?.mode ?? null);
 
   const members = computed<MentionMember[]>(() => {
     const group = currentGroup.value;

@@ -229,7 +229,7 @@ export const useAssistantStore = defineStore("assistant", () => {
           ...updated[index],
           name: canonical.name,
           members: canonical.members,
-          // 群聊模式独立保存，同步的 mode 不参与运行或列表呈现。
+          desktopMode: canonical.mode,
           mode: canonical.chatMode,
           avatarCalculatedColor: canonical.avatarCalculatedColor || updated[index].avatarCalculatedColor,
         };

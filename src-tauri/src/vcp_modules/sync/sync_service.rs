@@ -1490,7 +1490,15 @@ pub async fn route_desktop_continuation_message(
     let managed = group && crate::vcp_modules::message_repository::is_project_continuation(
         &db.pool, &owner_id, &topic_id,
     ).await?;
+    // Meeting scheduling lives on the desktop. A missing capability or a
+    // rejected route must never start a second, phone-selected group turn.
+    let meeting = group && cfg!(target_os = "ios") && sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM groups WHERE owner_type='group' AND group_id=? AND mode='meeting' AND deleted_at IS NULL)"
+    ).bind(&owner_id).fetch_one(&db.pool).await.map_err(|_| "无法读取已同步的群聊模式")?;
     let plain_text = plain_text && !text.trim().is_empty() && text.encode_utf16().take(8001).count() <= 8000;
+    if meeting && (!plain_text || !topic_id.starts_with("group_topic_")) {
+        return Err("请在群聊话题中发送 1 至 8000 字的会议文字，附件和编辑重发请在电脑处理。".into());
+    }
     if managed && !plain_text {
         return Err("项目接续在手机端支持 1 至 8000 字的新文字消息。长文、附件和编辑重发请在电脑端操作。".to_string());
     }
@@ -1498,7 +1506,7 @@ pub async fn route_desktop_continuation_message(
         return Ok(false);
     }
     let settings = read_config(handle.clone(), handle.state::<SettingsState>()).await?;
-    if !managed && (settings.sync.http_url.trim().is_empty() || settings.sync.token.trim().is_empty()) {
+    if !managed && !meeting && (settings.sync.http_url.trim().is_empty() || settings.sync.token.trim().is_empty()) {
         return Ok(false);
     }
     let config = build_sync_session_config(&settings, cfg!(any(target_os = "android", target_os = "ios")))
@@ -1515,6 +1523,9 @@ pub async fn route_desktop_continuation_message(
             revision[capability].as_u64() == Some(1)
         }
     };
+    if meeting && !supported {
+        return Err("电脑端未启用群聊接收，请检查 VCPChat 同步服务。".into());
+    }
     if !supported && !managed {
         return Ok(false);
     }
@@ -1536,6 +1547,9 @@ pub async fn route_desktop_continuation_message(
         return Err("电脑尚未确认接收这条消息。".to_string());
     }
     if result["routed"].as_bool() == Some(false) {
+        if meeting {
+            return Err("电脑尚未接收会议消息，请同步话题后再试。".into());
+        }
         if managed {
             return Err("电脑端尚未识别这个项目接续话题。".to_string());
         }

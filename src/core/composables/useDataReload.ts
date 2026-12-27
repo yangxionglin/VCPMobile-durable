@@ -16,9 +16,9 @@ export function useDataReload() {
   const avatarStore = useAvatarStore();
   const topicStore = useTopicStore();
 
-  const performFullReload = async () => {
+  const reload = async (automatic: boolean) => {
     // 1. 清理 AST HTML 缓存（重建/同步后 AST 结构可能已变）
-    clearHtmlCache();
+    if (!automatic) clearHtmlCache();
 
     // 2. 刷新 agents/groups 元数据与同步后可能变化的头像缓存
     await Promise.all([
@@ -39,8 +39,10 @@ export function useDataReload() {
     }
 
     // Rebuilding render artifacts and synchronizing rows preserve the accepted window.
-    await chatHistoryStore.reconcileWindow(true);
+    // Rust compares each known row's content hash, update time and finish reason.
+    // Attachments and interrupted streams are fetched again even on automatic sync.
+    await chatHistoryStore.reconcileWindow(!automatic, automatic);
   };
 
-  return { performFullReload };
+  return { performFullReload: () => reload(false), performAutoSyncReload: () => reload(true) };
 }

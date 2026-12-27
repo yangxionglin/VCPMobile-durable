@@ -6,6 +6,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { deleteTempFile } from "tauri-plugin-vcp-mobile";
 import { cancelFileOperation, pickFile } from "../../core/utils/nativeFilePicker";
 import { useAssistantStore } from "../../core/stores/assistant";
+import { desktopModeLabel, useDesktopGroup } from "../../core/composables/useDesktopGroup";
 import { useNotificationStore } from "../../core/stores/notification";
 import { useOverlayStore } from "../../core/stores/overlay";
 import { useKeyboardInsets } from "../../core/composables/useKeyboardInsets";
@@ -56,6 +57,10 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits(["close"]);
 
 const assistantStore = useAssistantStore();
+const { configured: desktopConfigured } = useDesktopGroup();
+const desktopMode = computed(() =>
+  assistantStore.groups.find(group => group.id === props.id)?.desktopMode ?? groupConfig.value?.mode,
+);
 const notificationStore = useNotificationStore();
 const overlayStore = useOverlayStore();
 const { registerModal, unregisterModal } = useModalHistory();
@@ -835,8 +840,15 @@ watch([() => props.isOpen, () => props.id], ([isOpen, id]) => updateEditor(isOpe
             </div>
           </section>
 
-          <!-- 2. 四宫格发言调度模式 -->
-          <SettingsSection index="01" title="发言调度模式" :description="modeDescription">
+          <section v-if="desktopConfigured" class="border-l-2 border-primary pl-3 py-1">
+            <div class="text-sm font-semibold text-primary-text">电脑群聊 · {{ desktopModeLabel(desktopMode) }}</div>
+            <p class="mt-1 text-xs leading-relaxed text-[var(--secondary-text)]">
+              {{ desktopMode === 'meeting'
+                ? '在群聊话题里发送文字，由电脑安排会议。成员公开发言后自动同步，附件和编辑重发请在电脑处理。'
+                : '这里显示上次同步的电脑模式。电脑接收的消息按电脑上的发言规则和上下文设置处理。' }}
+            </p>
+          </section>
+          <SettingsSection index="01" :title="desktopConfigured ? '手机本地发言模式' : '发言调度模式'" :description="modeDescription">
             <template #action>
               <button type="button" class="group-icon-button" aria-label="发言模式说明" @click="showModeHelp = true">
                 <HelpCircle :size="18" aria-hidden="true" />
@@ -1011,7 +1023,7 @@ watch([() => props.isOpen, () => props.id], ([isOpen, id]) => updateEditor(isOpe
 
               <div class="group-inline-switch-row">
                 <div class="min-w-0 flex-1">
-                  <div class="text-sm font-medium text-primary-text">限制参考消息</div>
+                  <div class="text-sm font-medium text-primary-text">{{ desktopConfigured ? '限制手机本地参考消息' : '限制参考消息' }}</div>
                   <div class="text-xs text-[var(--secondary-text)] mt-0.5">回复时只参考最近的消息，不删除聊天记录。</div>
                   <div v-if="groupConfig.enableContextMessageWindow" class="mt-2">
                     <button

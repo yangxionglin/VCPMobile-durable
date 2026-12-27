@@ -6,6 +6,12 @@ import InputEnhancer from '@/features/chat/InputEnhancer.vue';
 import MessageRenderer from '@/features/chat/MessageRenderer.vue';
 import { useChatHistoryStore } from '@/core/stores/chatHistoryStore';
 import { useChatSessionStore } from '@/core/stores/chatSessionStore';
+import { useAssistantStore } from '@/core/stores/assistant';
+import { useNotificationStore } from '@/core/stores/notification';
+import { useSettingsStore } from '@/core/stores/settings';
+import { useOverlayStore } from '@/core/stores/overlay';
+import { makeConfigSnapshot, makeSettings } from '@/tests/helpers/config';
+import CoreStatusIndicator from '@/components/ui/CoreStatusIndicator.vue';
 import type { DesktopTurnSnapshot } from '@/core/stores/desktopTurnPreview';
 import { installWindow, mockWindowRead, windowPage } from '@/tests/helpers/chatWindow';
 import { invokeMock, mockInvoke } from '@/tests/mocks/tauri';
@@ -32,6 +38,102 @@ beforeEach(() => {
 });
 afterEach(() => {
   disposePinia(pinia);
+});
+
+async function openMeeting(topic = 'group_topic_1') {
+  const group = { type: 'group' as const, id: 'team' };
+  useAssistantStore().groups = [{
+    id: group.id, name: 'Test', avatarCalculatedColor: null, members: ['agent-a'],
+    mode: 'sequential', desktopMode: 'meeting',
+  }];
+  installWindow(useChatSessionStore(), group, topic);
+  mockWindowRead([]);
+  await useChatHistoryStore().ensureWindow();
+}
+
+it('displays the synced desktop mode and actual sync receipt independently of VCPLog', async () => {
+  await openMeeting();
+  useSettingsStore().snapshot = makeConfigSnapshot(makeSettings({
+    'sync.serverUrl': 'wss://fixture.invalid', 'sync.httpUrl': 'https://fixture.invalid', 'sync.token': 'fixture',
+  }));
+  const status = useNotificationStore();
+  const panel = vi.spyOn(useOverlayStore(), 'openSyncSession').mockImplementation(() => {});
+  const view = mount(CoreStatusIndicator, { global: { plugins: [pinia] } });
+  try {
+    expect(view.text()).toContain('会议模式');
+    status.updateDesktopSync({ sessionId: 2, status: 'connecting' });
+    await nextTick();
+    expect(view.text()).toContain('同步中');
+    status.updateDesktopSync({ sessionId: 2, status: 'completed' });
+    status.updateDesktopSync({ sessionId: 1, status: 'error' });
+    await nextTick();
+    expect(view.text()).toContain('已同步');
+    expect(view.text()).not.toContain('VCPLog 未连接');
+    status.desktopReachable = false;
+    await nextTick();
+    expect(view.text()).toContain('检查连接');
+    await view.get('button').trigger('click');
+    expect(panel).toHaveBeenCalledOnce();
+    const store = useAssistantStore();
+    store.groups = [{ ...store.groups[0], desktopMode: 'coordinator' }];
+    await nextTick();
+    expect(view.text()).toContain('统筹接话');
+    expect(store.groups[0].mode).toBe('sequential');
+  } finally {
+    view.unmount();
+  }
+});
+
+it('keeps stable rows and reloads new replies and incomplete messages after an automatic sync', async () => {
+  const history = useChatHistoryStore();
+  installWindow(useChatSessionStore(), owner, 'default');
+  const stable = { id: 'a', role: 'user' as const, timestamp: 1, content: 'first', updatedAt: 1, content_hash: 'h1' };
+  const partial = { id: 'b', role: 'assistant' as const, timestamp: 2, content: '', isThinking: true };
+  mockWindowRead([stable, partial]);
+  await history.ensureWindow();
+  const existing = history.currentChatHistory[0];
+  const final = { ...partial, content: 'done', isThinking: false };
+  const other = { ...final, id: 'c', timestamp: 3, content: 'another speaker' };
+  mockInvoke('reconcile_chat_window', args => {
+    expect(args?.force).toBe(false);
+    expect(args?.known).toEqual([expect.objectContaining({ id: 'a', contentHash: 'h1', updatedAt: 1 })]);
+    return { ...windowPage([final, other]), memberIds: ['a', 'b', 'c'] };
+  });
+  await history.reconcileWindow(false, true);
+  expect(history.currentChatHistory[0]).toBe(existing);
+  expect(history.displayHistory.map(row => row.content)).toEqual(['first', 'done', 'another speaker']);
+});
+
+it('preserves unsupported meeting drafts and never dispatches a declined message to local speakers', async () => {
+  await openMeeting();
+  const history = useChatHistoryStore();
+  const clear = vi.fn();
+  const route = vi.fn(() => false);
+  mockInvoke('route_desktop_continuation_message', route);
+  await history.sendMessage('a'.repeat(8001), clear);
+  expect(clear).not.toHaveBeenCalled();
+  expect(route).not.toHaveBeenCalled();
+  await history.sendMessage('meeting request', clear);
+  expect(route).toHaveBeenCalledOnce();
+  expect(history.displayHistory[0].desktopPreview?.state).toBe('unconfirmed');
+  expect(invokeMock.mock.calls.some(([cmd]) =>
+    cmd === 'append_single_message' || cmd === 'handle_group_chat_message')).toBe(false);
+});
+
+it('keeps a meeting draft in the default topic and routes a supported turn once', async () => {
+  await openMeeting('default');
+  const history = useChatHistoryStore();
+  const clear = vi.fn();
+  const route = vi.fn(() => true);
+  mockInvoke('route_desktop_continuation_message', route);
+  await history.sendMessage('start', clear);
+  expect(clear).not.toHaveBeenCalled();
+  expect(route).not.toHaveBeenCalled();
+  await openMeeting();
+  await history.sendMessage('start', clear);
+  expect(clear).toHaveBeenCalledOnce();
+  expect(route).toHaveBeenCalledOnce();
+  expect(history.displayHistory[0].desktopPreview?.state).toBe('received');
 });
 
 it('echoes and clears the composer before ACK, shows actual thinking and partial text, then keeps the synced final', async () => {

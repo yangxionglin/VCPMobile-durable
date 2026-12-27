@@ -209,7 +209,7 @@ export function useDesktopTurnPreview(
               },
             ];
       for (const [index, r] of replies.entries()) {
-        if (t.readInterrupted && !r.content) continue;
+        if (t.readInterrupted && !r.content && !snap?.replies.length && !persistedUser && !t.text) continue;
         const stable = display.get(r.id);
         if (authoritative(stable, r)) continue;
         const agentId = r.agentId || (t.ownerType === 'agent' ? t.ownerId : undefined);
@@ -224,7 +224,8 @@ export function useDesktopTurnPreview(
           timestamp: stable?.timestamp ?? (persistedUser?.timestamp ?? t.timestamp) + index + 1,
           desktopPreview: {
             requestId: t.id,
-            state: t.readInterrupted || snap?.state === 'unavailable' ? 'received' : started ? r.state : 'queued',
+            state: t.readInterrupted && r.state !== 'completed' && r.state !== 'failed'
+              ? 'reconnecting' : snap?.state === 'unavailable' ? 'received' : started ? r.state : 'queued',
           },
         });
       }

@@ -99,6 +99,7 @@ export interface GroupConfigDto extends GroupLocalSettings {
 }
 
 export interface GroupListItemDto {
+  desktopMode?: string | null;
   id: string;
   name: string;
   avatarCalculatedColor: string | null;

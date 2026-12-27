@@ -11,6 +11,27 @@ beforeEach(() => setActivePinia(createPinia()));
 afterEach(() => disposePinia(getActivePinia()!));
 
 describe('accepted chat window', () => {
+  it('refreshes an in-flight older page after sync without advancing twice or jumping to the latest', async () => {
+    const session = useChatSessionStore();
+    const history = useChatHistoryStore();
+    installWindow(session, owner, 't');
+    mockWindowRead([row('tail', 2)], { hasMoreOlder: true });
+    await history.ensureWindow();
+    let finish!: (page: ReturnType<typeof windowPage>) => void;
+    mockInvoke('read_chat_window', () => new Promise(done => { finish = done; }));
+    const refresh = vi.fn(() => windowPage([row('old', 1), row('edited', 2)], { pinned: true, hasMoreNewer: true }));
+    mockInvoke('reconcile_chat_window', refresh);
+    const older = history.loadMoreHistory();
+    const sync = history.reconcileWindow(false, true);
+    finish(windowPage([row('old', 1), row('tail', 2)], { pinned: true }));
+    await Promise.all([older, sync]);
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(invokeMock.mock.calls.filter(([cmd]) => cmd === 'read_chat_window')).toHaveLength(2);
+    expect(history.currentChatHistory.map(m => m.id)).toEqual(['old', 'edited']);
+    expect(history.pinned).toBe(true);
+    expect(history.hasEvictedNewer).toBe(true);
+  });
+
   it('holds the most recent anchored bubble until the user explicitly requests latest', async () => {
     const session = useChatSessionStore();
     const history = useChatHistoryStore();

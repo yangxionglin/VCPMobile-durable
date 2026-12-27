@@ -4,6 +4,7 @@ import { useAssistantStore } from '../../../core/stores/assistant';
 import { useChatSessionStore } from '../../../core/stores/chatSessionStore';
 import { useChatHistoryStore } from '../../../core/stores/chatHistoryStore';
 import { useChatStreamStore } from '../../../core/stores/chatStreamStore';
+import { useDesktopGroup } from '../../../core/composables/useDesktopGroup';
 import VcpAvatar from '../../../components/ui/VcpAvatar.vue';
 
 /**
@@ -14,6 +15,7 @@ const assistantStore = useAssistantStore();
 const sessionStore = useChatSessionStore();
 const historyStore = useChatHistoryStore();
 const streamStore = useChatStreamStore();
+const { group: desktopGroup } = useDesktopGroup();
 
 const currentGroup = computed(() => {
   const item = sessionStore.currentSelectedItem;
@@ -78,7 +80,7 @@ const controlSession = (action: 'start' | 'continue') => {
 
 <template>
   <div
-    v-if="(isInviteOnly || isJev) && members.length > 0"
+    v-if="desktopGroup?.desktopMode !== 'meeting' && (isInviteOnly || isJev) && members.length > 0"
     class="flex flex-col gap-1 px-2 select-none"
   >
     <div v-if="isJev" class="flex items-center gap-2 min-w-0 text-xs text-primary-text">

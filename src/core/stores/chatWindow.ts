@@ -107,13 +107,19 @@ export function useChatWindow() {
     currentChatHistory.value = rows.slice(-MAX_HISTORY_MESSAGES);
   };
 
-  const read = (operation: Operation, force = false, pinOlder = true): Promise<HistoryPageResult> => {
+  const read = (operation: Operation, force = false, pinOlder = true, afterSync = false): Promise<HistoryPageResult> => {
     const key = session.currentConversationKey;
     const view = session.acceptedWindow;
     if (disposed || !key || !view) return Promise.resolve({ addedCount: 0, aborted: true });
     if (operation === 'open' && ready.value) return Promise.resolve({ addedCount: 0 });
     if (reading?.revision === view.windowRevision && session.isConversationCurrent(reading.key)) {
       const pending = reading;
+      // An IPC read already in flight may predate the sync commit. Invalidate
+      // its snapshot so it reconciles once, without paginating twice.
+      if (afterSync) {
+        pending.changed = null;
+        return pending.result;
+      }
       if (operation === 'open' || (operation === pending.operation && (!force || pending.force))) return pending.result;
       return pending.result.then(previous => previous.aborted || !session.isConversationCurrent(key)
         || session.acceptedWindow?.windowRevision !== view.windowRevision
@@ -139,7 +145,8 @@ export function useChatWindow() {
         if (mode === 'older' && !oldest) return { addedCount: 0, aborted: true };
         const changes = task.changed;
         const observedIds = existing.map(row => row.id);
-        const known = force || !changes ? [] : existing.filter(row => !changes.has(row.id)).map(row => ({
+        const known = force || !changes ? [] : existing.filter(row => !changes.has(row.id) &&
+          (!afterSync || (!row.attachments?.length && !row.isThinking && !row.isReconnecting))).map(row => ({
           id: row.id, contentHash: row.content_hash, finishReason: row.finishReason, updatedAt: row.updatedAt,
         }));
         task.changed = new Set();
@@ -199,9 +206,9 @@ export function useChatWindow() {
   };
 
   const ensureWindow = () => read('open');
-  const reconcileWindow = async (force = false) => {
+  const reconcileWindow = async (force = false, afterSync = false) => {
     if (!session.acceptedWindow) return;
-    const result = await read(ready.value ? 'reconcile' : 'open', force);
+    const result = await read(ready.value ? 'reconcile' : 'open', force, true, afterSync);
     if (result.error) throw result.error;
   };
   const loadMoreHistory = (pinOlder = true) => ready.value && hasMoreHistory.value
