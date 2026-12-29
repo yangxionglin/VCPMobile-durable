@@ -72,7 +72,10 @@ watch(() => props.isOpen, open => {
               <time>{{ time(snapshot.at) }}</time>
             </div>
             <p v-if="!error">查看时每 15 秒刷新</p>
-            <p>磁盘可用 {{ snapshot.freeGB ?? '—' }} GB　内存可用 {{ snapshot.memoryFreeMB ?? '—' }} MB</p>
+            <p class="counts">
+              <span>磁盘可用 {{ snapshot.freeGB ?? '—' }} GB</span>
+              <span>内存可用 {{ snapshot.memoryFreeMB ?? '—' }} MB</span>
+            </p>
           </section>
           <section>
             <div class="line">
@@ -87,9 +90,11 @@ watch(() => props.isOpen, open => {
               </div>
               <progress v-if="batch.total && batch.reviewed != null && batch.reviewed <= batch.total"
                 aria-label="批次复核进度" :value="batch.reviewed" :max="batch.total" />
-              <p v-if="batch.states">
-                待执行 {{ batch.states.ready ?? '—' }}　请求中 {{ batch.states.sending ?? '—' }}　
-                待复核 {{ batch.states.review ?? '—' }}　待核账 {{ batch.states.hold ?? '—' }}
+              <p v-if="batch.states" class="counts">
+                <span>待执行 {{ batch.states.ready ?? '—' }}</span>
+                <span>请求中 {{ batch.states.sending ?? '—' }}</span>
+                <span>待复核 {{ batch.states.review ?? '—' }}</span>
+                <span>待核账 {{ batch.states.hold ?? '—' }}</span>
               </p>
               <p>最近发布记录 · {{ time(batch.publishedAt) }}</p>
             </template>
@@ -160,6 +165,7 @@ section { padding: 15px 16px; border-bottom: 1px solid var(--border-color); over
 .line > :last-child { margin-left: auto; flex-shrink: 0; font-size: 13px; }
 small, p, code, .empty { font-size: 12px; opacity: .75; font-weight: 400; }
 p { line-height: 1.65; margin-top: 5px; }
+.counts { display: flex; flex-wrap: wrap; column-gap: 12px; }
 .metrics { display: grid; grid-template-columns: 1fr 1.4fr .7fr; margin-top: 14px; font-size: 12px; }
 strong { display: block; font-size: 22px; margin-top: 2px; }
 progress { width: 100%; height: 5px; accent-color: var(--highlight-text); }
@@ -168,7 +174,7 @@ progress { width: 100%; height: 5px; accent-color: var(--highlight-text); }
 .filters [aria-pressed=true], .link { color: var(--highlight-text); font-weight: 600; }
 .filters [aria-pressed=true] { border-bottom-color: currentColor; }
 article { border-top: 1px solid var(--border-color); padding: 13px 0; }
-.warning { color: var(--error-color, #d44343); }
+.warning { color: var(--danger-color, #d44343); }
 .link { margin-inline: auto; display: flex; }
 .empty { padding: 28px 0; text-align: center; }
 </style>
