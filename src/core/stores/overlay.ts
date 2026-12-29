@@ -23,6 +23,7 @@ export type OverlayPageType =
   | 'cliManifest'
   | 'logCenter'
   | 'taskCenter'
+  | 'companion'
   | 'agentMgr'
   | 'forum'
   | 'mail'
@@ -69,6 +70,7 @@ export const useOverlayStore = defineStore('overlay', () => {
   const isCliManifestOpen = computed(() => pageStack.value.some(p => p.type === 'cliManifest'));
   const isLogCenterOpen = computed(() => pageStack.value.some(p => p.type === 'logCenter'));
   const isTaskCenterOpen = computed(() => pageStack.value.some(p => p.type === 'taskCenter'));
+  const isCompanionOpen = computed(() => pageStack.value.some(p => p.type === 'companion'));
   const isAgentMgrOpen = computed(() => pageStack.value.some(p => p.type === 'agentMgr'));
   const isForumOpen = computed(() => pageStack.value.some(p => p.type === 'forum'));
   const isMailOpen = computed(() => pageStack.value.some(p => p.type === 'mail'));
@@ -311,6 +313,11 @@ export const useOverlayStore = defineStore('overlay', () => {
     popPage();
   };
 
+  const openCompanion = () => pushPage('companion');
+  const closeCompanion = () => {
+    if (pageStackTop.value?.type === 'companion') popPage();
+  };
+
   const openAgentMgr = () => {
     pushPage('agentMgr');
   };
@@ -451,6 +458,7 @@ export const useOverlayStore = defineStore('overlay', () => {
     isCliManifestOpen,
     isLogCenterOpen,
     isTaskCenterOpen,
+    isCompanionOpen,
     isAgentMgrOpen,
     isForumOpen,
     isMailOpen,
@@ -490,6 +498,8 @@ export const useOverlayStore = defineStore('overlay', () => {
     closeLogCenter,
     openTaskCenter,
     closeTaskCenter,
+    openCompanion,
+    closeCompanion,
     openAgentMgr,
     closeAgentMgr,
     openForum,

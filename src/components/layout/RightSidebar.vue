@@ -13,6 +13,8 @@ import {
   SquareTerminal,
   ScrollText,
   CalendarClock,
+  MonitorCheck,
+  ChevronRight,
   Bot,
   MessageSquareText,
   Mail,
@@ -259,6 +261,16 @@ watch(
     </div>
 
     <NotificationStatusBar />
+    <button
+      type="button"
+      class="flex items-center gap-2 min-h-12 shrink-0 px-4 border-b border-[var(--border-color)] text-[var(--primary-text)] active:opacity-60"
+      @click="openMoreTool(overlayStore.openCompanion)"
+    >
+      <MonitorCheck :size="17" class="text-[var(--highlight-text)]" />
+      <span class="text-sm font-semibold">随行工作台</span>
+      <span class="ml-auto text-xs opacity-70">电脑进度</span>
+      <ChevronRight :size="15" class="opacity-60" />
+    </button>
     
     <NotificationList :items="store.historyList" />
 

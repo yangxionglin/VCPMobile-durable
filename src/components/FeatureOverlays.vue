@@ -32,6 +32,7 @@ const RagObserverView = defineAsyncComponent(() => import('../features/rag/RagOb
 const DiaryCenterView = defineAsyncComponent(() => import('../features/diary/DiaryCenterView.vue'));
 const LogCenterView = defineAsyncComponent(() => import('../features/logcenter/LogCenterView.vue'));
 const TaskCenterView = defineAsyncComponent(() => import('../features/taskcenter/TaskCenterView.vue'));
+const CompanionView = defineAsyncComponent(() => import('../features/companion/CompanionView.vue'));
 const AgentMgrView = defineAsyncComponent(() => import('../features/agentmgr/AgentMgrView.vue'));
 const ForumListView = defineAsyncComponent(() => import('../features/forum/ForumListView.vue'));
 const MailListView = defineAsyncComponent(() => import('../features/mail/MailListView.vue'));
@@ -66,6 +67,7 @@ const diaryMounted = createFirstOpenLatch(() => overlayStore.isDiaryCenterOpen);
 const cliManifestMounted = createFirstOpenLatch(() => overlayStore.isCliManifestOpen);
 const logCenterMounted = createFirstOpenLatch(() => overlayStore.isLogCenterOpen);
 const taskCenterMounted = createFirstOpenLatch(() => overlayStore.isTaskCenterOpen);
+const companionMounted = createFirstOpenLatch(() => overlayStore.isCompanionOpen);
 const agentMgrMounted = createFirstOpenLatch(() => overlayStore.isAgentMgrOpen);
 const forumMounted = createFirstOpenLatch(() => overlayStore.isForumOpen);
 const mailMounted = createFirstOpenLatch(() => overlayStore.isMailOpen);
@@ -177,6 +179,15 @@ const globalSearchMounted = createFirstOpenLatch(() => overlayStore.isGlobalSear
       :is-open="overlayStore.isLogCenterOpen"
       :z-index="overlayStore.getPageZIndex('logCenter')"
       @close="overlayStore.closeLogCenter()"
+    />
+
+    <CompanionView
+      v-if="companionMounted"
+      :data-vcp-modal-id="pageModalId('companion')"
+      :is-open="overlayStore.isCompanionOpen"
+      :active="overlayStore.pageStackTop?.type === 'companion'"
+      :z-index="overlayStore.getPageZIndex('companion')"
+      @close="overlayStore.closeCompanion()"
     />
 
     <TaskCenterView
